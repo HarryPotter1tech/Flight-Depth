@@ -1,0 +1,10 @@
+{
+    "python-envs.defaultPackageManager": "ms-python.python:uv",
+    "python-envs.workspaceSearchPaths": [
+        ".venv",
+        "depth/.venv"
+    ],
+    "python.defaultInterpreterPath": "/home/pinkpanda/linux-FLIGHT/depthnet/depth_train/depth/.venv/bin/python",
+    "python.analysis.typeCheckingMode": "basic",
+    "python.analysis.autoImportCompletions": true
+}
