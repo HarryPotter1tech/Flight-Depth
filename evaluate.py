@@ -94,7 +94,7 @@ class Evaluate:
 
         val_loader: Dataloader = Dataloader(
             val_files,
-            runner.dataenhance(),
+            runner.dataeval(),
             runner.rgbnormalizer(),
             runner.max_depth,
             runner.batch_size,
