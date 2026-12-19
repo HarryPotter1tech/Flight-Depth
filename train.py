@@ -7,6 +7,7 @@ import torchvision.transforms as transforms
 
 from dataloader import Dataloader
 from evaluate import Evaluate
+from main import progress
 from model_fastdepth import DepthModel
 
 
@@ -104,8 +105,6 @@ class Train:
         epoch: int
         for epoch in range(1, self.epochs + 1):
             self.model.train()
-            loss_sum: float = 0.0
-            steps: int = 0
 
             rgb: torch.Tensor
             depth: torch.Tensor
@@ -119,8 +118,13 @@ class Train:
                 loss.backward()
                 self.optimizer.step()
 
-                loss_sum += loss.item()
-                steps += 1
+                progress(
+                    epoch,
+                    self.epochs,
+                    train_loader,
+                    loss=loss,
+                    max_depth=self.max_depth,
+                )
 
             metrics: dict[str, float] = Evaluate.evaluate_model(
                 self.model,
@@ -130,12 +134,7 @@ class Train:
                 self.batch_size,
                 max_depth=self.max_depth,
             )
-            train_l1: float = loss_sum / max(steps, 1) * self.max_depth
-            print(
-                f"epoch {epoch:02d} | train L1 {train_l1:.3f}m | "
-                f"val MAE {metrics['mae']:.3f}m RMSE {metrics['rmse']:.3f}m "
-                f"absrel {metrics['absrel']:.3f} d1 {metrics['d1']:.3f}"
-            )
+            saved_best: bool = metrics["rmse"] < best_rmse
 
             torch.save(
                 {
@@ -146,7 +145,7 @@ class Train:
                 },
                 self.save_dir / "last.pt",
             )
-            if metrics["rmse"] < best_rmse:
+            if saved_best:
                 best_rmse = metrics["rmse"]
                 torch.save(
                     {
@@ -156,4 +155,11 @@ class Train:
                     },
                     self.save_dir / "best.pt",
                 )
-                print(f"  saved best.pt (val RMSE {best_rmse:.3f}m)")
+
+            progress(
+                epoch,
+                self.epochs,
+                train_loader,
+                metrics=metrics,
+                saved_best=saved_best,
+            )

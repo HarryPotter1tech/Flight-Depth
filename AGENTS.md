@@ -11,10 +11,13 @@
   - 单条数据的 h5 读取、增强、Tensor 转换由 `Dataloader` 内部方法组织。
 - `main.py` 只保留程序入口和公共调度函数（配置加载、文件列表、命令分发），不放训练/评估实现。
 - 公共函数放 `main.py` 或入口层；业务方法归属对应类。
+- 公共函数采用数据注入接口：外部只传入原始数据/状态，格式判断、计算和输出逻辑收敛在函数内部，不与调用类耦合。
+- 调用方只注入原始数据，不预先做 `len(...)`、`.item()`、单位换算、累计平均、耗时统计等转换；这些处理统一在公共函数内部完成。
+- 训练循环内的进度、epoch 指标、保存状态等打印输出统一收敛到公共函数（如 `main.py` 的 `progress`），业务类只调用并注入原始数据，不自行拼装输出。
 
 ## 模块职责
 
-- `main.py`：入口、配置读取、文件列表扫描 `filelist`、训练/评估命令分发；文件列表由 `main` 传给 `Train`/`Evaluate`。
+- `main.py`：入口、配置读取、文件列表扫描 `filelist`、公共输出函数 `formattime`/`progress`、训练/评估命令分发；文件列表由 `main` 传给 `Train`/`Evaluate`。
 - `dataloader.py`：数据加载类 `Dataloader`，包括文件列表、h5 读取、单条数据处理、batch 处理、多进程 DataLoader 组装和全量 Tensor 加载。
 - `train.py`：`Train` 类，负责模型、优化器、训练增强 `dataenhance`、训练循环、验证和 checkpoint 保存。
 - `evaluate.py`：`Evaluate` 类，负责评估指标计算和 checkpoint 评估。
@@ -52,5 +55,9 @@
 - 纯工具逻辑可写成 `@staticmethod` 成员方法。
 - 只有当静态方法被所属类内部使用时，才留在该类；没有被该类调用、仅供训练/评估流程使用的方法归 `Train` 类。
 - 使用明确的参数和返回值类型标注，保持函数短小、职责单一。
+- 类型标注保持简单，优先使用内置类型、`Any` 和已有类；不为标注额外引入 `TypedDict`、`Sized`、`TYPE_CHECKING`、`from __future__ import annotations` 等复杂封装。
+- `progress` 负责训练进度相关的全部逻辑：从注入的 loader 取总步数、从注入的 loss 取数值、按 `max_depth` 换算、累计平均、判断打印间隔、计时、计算速度/ETA/百分比、格式化并打印。
+- `progress` 的调用方只注入原始数据（loader、loss、`max_depth`、metrics、`saved_best`），不传 `steps_per_epoch`、`loss.item()`、已换算/已平均的 loss 或时间。
+- 进度状态用简单的模块级 `progressstate` 字典保存，不在业务类中保存步数、损失累计或计时字段。
 - 避免无意义的中间类和过度抽象；优先选择简单直接的类方法实现。
 - 注释只用于解释非显而易见的约束或原因，不写无信息量的解释。
