@@ -2,9 +2,10 @@ data:
   train: /home/pinkpanda/linux-FLIGHT/depthnet/data/train
   val: /home/pinkpanda/linux-FLIGHT/depthnet/data/val
   save_dir: /home/pinkpanda/linux-FLIGHT/depthnet/depth_train/checkpoints
+  num_workers: 4
 
 train:
   epochs: 50
-  batch_size: 8
+  batch_size: 4
   lr: 0.0001
   max_depth: 10.0
