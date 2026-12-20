@@ -11,7 +11,7 @@ progressstate: dict[str, Any] = {
     "start": 0.0,
     "steps": 0,
     "loss_sum": 0.0,
-    "avg_l1": 0.0,
+    "avg_loss": 0.0,
 }
 
 
@@ -41,20 +41,18 @@ def progress(
     epochs: int,
     train_loader: Any,
     loss: Any = None,
-    max_depth: float | None = None,
     metrics: dict[str, float] | None = None,
     saved_best: bool = False,
 ) -> None:
     if metrics is not None:
-        avg_l1: float = float(progressstate["avg_l1"])
+        avg_loss: float = float(progressstate["avg_loss"])
         print(
-            f"epoch {epoch:02d} | train L1 {avg_l1:.3f}m | "
-            f"val MAE {metrics['mae']:.3f}m RMSE {metrics['rmse']:.3f}m "
-            f"absrel {metrics['absrel']:.3f} d1 {metrics['d1']:.3f}",
+            f"epoch {epoch:02d} | train rel {avg_loss:.3f} | "
+            f"val rel {metrics['rel']:.3f}",
             flush=True,
         )
         if saved_best:
-            print(f"  saved best.pt (val RMSE {metrics['rmse']:.3f}m)", flush=True)
+            print(f"  saved best.pt (val rel {metrics['rel']:.3f})", flush=True)
         progressstate["epoch"] = 0
         return
 
@@ -64,19 +62,18 @@ def progress(
         progressstate["start"] = now
         progressstate["steps"] = 0
         progressstate["loss_sum"] = 0.0
-        progressstate["avg_l1"] = 0.0
+        progressstate["avg_loss"] = 0.0
 
     steps: int = int(progressstate["steps"]) + 1
     progressstate["steps"] = steps
 
     total_steps: int = len(train_loader)
-    assert loss is not None and max_depth is not None
+    assert loss is not None
     loss_value: float = float(loss.item())
     loss_sum: float = float(progressstate["loss_sum"]) + loss_value
     progressstate["loss_sum"] = loss_sum
-    batch_l1: float = loss_value * max_depth
-    avg_l1 = loss_sum / steps * max_depth
-    progressstate["avg_l1"] = avg_l1
+    avg_loss: float = loss_sum / steps
+    progressstate["avg_loss"] = avg_loss
 
     interval: int = 100
     if steps % interval != 0 and steps != total_steps:
@@ -89,7 +86,7 @@ def progress(
     print(
         f"epoch {epoch:02d}/{epochs} | "
         f"step {steps}/{total_steps} ({percent:5.1f}%) | "
-        f"batch L1 {batch_l1:.3f}m | avg L1 {avg_l1:.3f}m | "
+        f"batch rel {loss_value:.3f} | avg rel {avg_loss:.3f} | "
         f"{rate:.2f} step/s | elapsed {formattime(elapsed)} | "
         f"ETA {formattime(eta)}",
         flush=True,

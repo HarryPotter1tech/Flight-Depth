@@ -76,10 +76,6 @@ class Train:
             ]
         )
 
-    def masked_l1(self, pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-        mask: torch.Tensor = target > 0
-        return ((pred - target).abs() * mask).sum() / mask.sum().clamp_min(1)
-
     def resume(self) -> tuple[int, float]:
         last_path: Path = self.save_dir / "last.pt"
         if not last_path.exists():
@@ -97,13 +93,13 @@ class Train:
         epoch: int = int(ckpt["epoch"])
         for _ in range(epoch):
             self.scheduler.step()
-        best_rmse: float = float(best["val_rmse"])
+        best_rel: float = float(best["val_rel"])
         print(
             f"resume {last_path} | epoch {epoch} | "
-            f"best RMSE {best_rmse:.3f}m | next epoch {epoch + 1}",
+            f"best rel {best_rel:.3f} | next epoch {epoch + 1}",
             flush=True,
         )
-        return epoch + 1, best_rmse
+        return epoch + 1, best_rel
 
     def savecheckpoint(self, name: str, state: dict[str, Any]) -> None:
         path: Path = self.save_dir / name
@@ -127,8 +123,8 @@ class Train:
 
         self.save_dir.mkdir(parents=True, exist_ok=True)
         start_epoch: int
-        best_rmse: float
-        start_epoch, best_rmse = self.resume()
+        best_rel: float
+        start_epoch, best_rel = self.resume()
 
         train_loader: Dataloader = Dataloader(
             train_files,
@@ -165,7 +161,7 @@ class Train:
 
                 self.optimizer.zero_grad(set_to_none=True)
                 pred: torch.Tensor = self.model(rgb)
-                loss: torch.Tensor = self.masked_l1(pred, depth)
+                loss: torch.Tensor = Evaluate.loss(pred, depth)
                 loss.backward()
                 self.optimizer.step()
 
@@ -174,7 +170,6 @@ class Train:
                     self.epochs,
                     train_loader,
                     loss=loss,
-                    max_depth=self.max_depth,
                 )
 
             self.scheduler.step()
@@ -184,17 +179,16 @@ class Train:
                 val_depths,
                 self.device,
                 self.batch_size,
-                max_depth=self.max_depth,
             )
-            saved_best: bool = metrics["rmse"] < best_rmse
+            saved_best: bool = metrics["rel"] < best_rel
             if saved_best:
-                best_rmse = metrics["rmse"]
+                best_rel = metrics["rel"]
                 self.savecheckpoint(
                     "best.pt",
                     {
                         "model": self.model.state_dict(),
                         "epoch": epoch,
-                        "val_rmse": best_rmse,
+                        "val_rel": best_rel,
                     },
                 )
             self.savecheckpoint(
@@ -203,8 +197,16 @@ class Train:
                     "model": self.model.state_dict(),
                     "optimizer": self.optimizer.state_dict(),
                     "epoch": epoch,
-                    "val_rmse": metrics["rmse"],
+                    "val_rel": metrics["rel"],
                 },
+            )
+            Evaluate.visualize(
+                self.model,
+                val_rgbs,
+                val_depths,
+                self.device,
+                self.save_dir,
+                epoch,
             )
 
             progress(

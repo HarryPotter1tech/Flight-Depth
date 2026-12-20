@@ -20,9 +20,7 @@ class DepthModel(nn.Module):
             nn.ReLU6(inplace=True),
         )
 
-    def conv_pointwise(
-        self, input_channel: int, output_channel: int
-    ) -> nn.Sequential:
+    def conv_pointwise(self, input_channel: int, output_channel: int) -> nn.Sequential:
         return nn.Sequential(
             nn.Conv2d(input_channel, output_channel, 1, 1, 0, bias=False),
             nn.BatchNorm2d(output_channel),
@@ -91,7 +89,7 @@ class DepthModel(nn.Module):
             self.upsample(128, 64),
             self.upsample(64, 32),
             self.conv_pointwise(32, 1),
-            nn.ReLU(inplace=True),
+            nn.ReLU6(inplace=True),
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:

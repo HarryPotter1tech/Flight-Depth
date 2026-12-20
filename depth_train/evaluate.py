@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import random
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import cv2
+import numpy as np
 import torch
 
 from dataloader import Dataloader
@@ -21,6 +24,25 @@ class Evaluate:
         self.runner = Train(config)
 
     @staticmethod
+    def loss(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        mask: torch.Tensor = target > 0
+        total: torch.Tensor = pred.new_zeros(())
+        pred_image: torch.Tensor
+        target_image: torch.Tensor
+        mask_image: torch.Tensor
+        for pred_image, target_image, mask_image in zip(pred, target, mask):
+            predvalues: torch.Tensor = pred_image[mask_image]
+            targetvalues: torch.Tensor = target_image[mask_image]
+            predrel: torch.Tensor = predvalues - predvalues.mean()
+            targetrel: torch.Tensor = targetvalues - targetvalues.mean()
+            scale: torch.Tensor = targetrel.abs().mean().clamp_min(
+                torch.finfo(pred.dtype).eps
+            )
+            total = total + ((predrel - targetrel).abs() / scale).mean()
+
+        return total / pred.shape[0]
+
+    @staticmethod
     @torch.no_grad()
     def evaluate_model(
         model: DepthModel,
@@ -28,55 +50,97 @@ class Evaluate:
         depths: torch.Tensor,
         device: str,
         batch_size: int = 8,
-        max_depth: float = 1.0,
     ) -> dict[str, float]:
         model.eval()
-        ae_sum: float = 0.0
-        se_sum: float = 0.0
-        absrel_sum: float = 0.0
-        lg10_sum: float = 0.0
-        px_sum: int = 0
-        d1: int = 0
-        d2: int = 0
-        d3: int = 0
+        rel_sum: float = 0.0
+        count: int = 0
 
         for start in range(0, len(rgbs), batch_size):
             rgb: torch.Tensor = rgbs[start : start + batch_size].to(device)
             depth: torch.Tensor = depths[start : start + batch_size].to(device)
             pred: torch.Tensor = model(rgb)
+            rel_sum += float(Evaluate.loss(pred, depth).item()) * len(rgb)
+            count += len(rgb)
 
-            mask: torch.Tensor = depth > 0
-            diff: torch.Tensor = (pred - depth).abs()
-            safe_depth: torch.Tensor = depth.clamp_min(1e-6)
-            safe_pred: torch.Tensor = pred.clamp_min(1e-6)
+        return {"rel": rel_sum / max(count, 1)}
 
-            ae_sum += (diff * mask).sum().item()
-            se_sum += (diff**2 * mask).sum().item()
-            absrel_sum += (diff / safe_depth * mask).sum().item()
-            lg10_sum += (
-                ((torch.log10(safe_pred) - torch.log10(safe_depth)).abs() * mask)
-                .sum()
-                .item()
+    @staticmethod
+    @torch.no_grad()
+    def visualize(
+        model: DepthModel,
+        rgbs: torch.Tensor,
+        depths: torch.Tensor,
+        device: str,
+        save_dir: Path,
+        epoch: int,
+        sample_count: int = 5,
+    ) -> Path:
+        model.eval()
+        count: int = min(sample_count, len(rgbs))
+        indices: list[int] = random.sample(range(len(rgbs)), count)
+        selected_rgbs: torch.Tensor = torch.stack(
+            [rgbs[index] for index in indices]
+        ).to(device)
+        preds: torch.Tensor = model(selected_rgbs).cpu()
+        rows: list[np.ndarray] = []
+
+        index: int
+        offset: int
+        for offset, index in enumerate(indices):
+            rgb: np.ndarray = rgbs[index].permute(1, 2, 0).cpu().numpy()
+            target: np.ndarray = depths[index, 0].cpu().numpy()
+            pred: np.ndarray = preds[offset, 0].numpy()
+            vmax: float = max(
+                float(target.max()),
+                float(pred.max()),
+                float(np.finfo(np.float32).eps),
             )
-
-            ratio: torch.Tensor = torch.maximum(
-                safe_pred / safe_depth, safe_depth / safe_pred
+            target_norm: np.ndarray = np.clip(target / vmax, 0.0, 1.0)
+            pred_norm: np.ndarray = np.clip(pred / vmax, 0.0, 1.0)
+            rgb_bgr: np.ndarray = cv2.cvtColor(
+                np.clip(rgb * 255.0, 0.0, 255.0).astype(np.uint8),
+                cv2.COLOR_RGB2BGR,
             )
-            d1 += int(((ratio < 1.25) & mask).sum().item())
-            d2 += int(((ratio < 1.25**2) & mask).sum().item())
-            d3 += int(((ratio < 1.25**3) & mask).sum().item())
-            px_sum += int(mask.sum().item())
+            target_bgr: np.ndarray = cv2.applyColorMap(
+                (target_norm * 255.0).astype(np.uint8), cv2.COLORMAP_TURBO
+            )
+            pred_bgr: np.ndarray = cv2.applyColorMap(
+                (pred_norm * 255.0).astype(np.uint8), cv2.COLORMAP_TURBO
+            )
+            tile: np.ndarray
+            label: str
+            for tile, label in (
+                (rgb_bgr, "RGB"),
+                (target_bgr, "GT"),
+                (pred_bgr, "Pred"),
+            ):
+                cv2.putText(
+                    tile,
+                    label,
+                    (8, 22),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.6,
+                    (0, 0, 0),
+                    3,
+                    cv2.LINE_AA,
+                )
+                cv2.putText(
+                    tile,
+                    label,
+                    (8, 22),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.6,
+                    (255, 255, 255),
+                    1,
+                    cv2.LINE_AA,
+                )
+            rows.append(np.hstack((rgb_bgr, target_bgr, pred_bgr)))
 
-        px: int = max(px_sum, 1)
-        return {
-            "mae": ae_sum / px * max_depth,
-            "rmse": (se_sum / px) ** 0.5 * max_depth,
-            "absrel": absrel_sum / px,
-            "lg10": lg10_sum / px,
-            "d1": d1 / px,
-            "d2": d2 / px,
-            "d3": d3 / px,
-        }
+        output_dir: Path = save_dir / "predictions"
+        output_dir.mkdir(parents=True, exist_ok=True)
+        path: Path = output_dir / f"epoch_{epoch:03d}.png"
+        cv2.imwrite(str(path), np.vstack(rows))
+        return path
 
     def run(
         self,
@@ -111,11 +175,15 @@ class Evaluate:
             val_depths,
             runner.device,
             runner.batch_size,
-            max_depth=runner.max_depth,
         )
-        print(
-            f"val MAE {metrics['mae']:.3f}m RMSE {metrics['rmse']:.3f}m "
-            f"absrel {metrics['absrel']:.3f} lg10 {metrics['lg10']:.3f} "
-            f"d1 {metrics['d1']:.3f} d2 {metrics['d2']:.3f} d3 {metrics['d3']:.3f}"
+        print(f"val rel {metrics['rel']:.3f}")
+        path: Path = Evaluate.visualize(
+            runner.model,
+            val_rgbs,
+            val_depths,
+            runner.device,
+            runner.save_dir,
+            int(ckpt.get("epoch", 0)),
         )
+        print(f"saved {path}")
         return metrics
