@@ -19,13 +19,14 @@ class Train:
     batch_size: int
     lr: float
     device: str
-    model: DepthModel
+    model: torch.nn.Module
     optimizer: torch.optim.Adam
+    scheduler: torch.optim.lr_scheduler.CosineAnnealingLR
 
     def __init__(
         self,
         config: dict[str, Any],
-        model: DepthModel | None = None,
+        model: torch.nn.Module | None = None,
     ) -> None:
         data_cfg: dict[str, Any] = config["data"]
         train_cfg: dict[str, Any] = config["train"]
@@ -40,13 +41,18 @@ class Train:
 
         self.model = (model if model is not None else DepthModel()).to(self.device)
         self.optimizer = torch.optim.Adam(self.model.parameters(), lr=self.lr)
+        self.scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+            self.optimizer,
+            T_max=self.epochs,
+            eta_min=1e-6,
+        )
 
     @staticmethod
     def dataenhance() -> alb.Compose:
         return alb.Compose(
             [
+                alb.Resize(height=224, width=224),
                 alb.HorizontalFlip(p=0.5),
-                alb.RandomCrop(height=224, width=224),
                 alb.RandomBrightnessContrast(p=0.2),
                 alb.HueSaturationValue(p=0.2),
             ],
@@ -57,7 +63,7 @@ class Train:
     def dataeval() -> alb.Compose:
         return alb.Compose(
             [
-                alb.CenterCrop(height=224, width=224),
+                alb.Resize(height=224, width=224),
             ],
             additional_targets={"depth": "mask"},
         )
@@ -67,9 +73,6 @@ class Train:
         return transforms.Compose(
             [
                 transforms.ToTensor(),
-                transforms.Normalize(
-                    mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]
-                ),
             ]
         )
 
@@ -92,6 +95,8 @@ class Train:
         self.optimizer.load_state_dict(ckpt["optimizer"])
 
         epoch: int = int(ckpt["epoch"])
+        for _ in range(epoch):
+            self.scheduler.step()
         best_rmse: float = float(best["val_rmse"])
         print(
             f"resume {last_path} | epoch {epoch} | "
@@ -172,6 +177,7 @@ class Train:
                     max_depth=self.max_depth,
                 )
 
+            self.scheduler.step()
             metrics: dict[str, float] = Evaluate.evaluate_model(
                 self.model,
                 val_rgbs,

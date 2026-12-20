@@ -1,2 +1,8 @@
 data/
 example/
+depth_train/.vscode
+depth_train/__pycache__
+depth_train/depth
+depth_train/checkpoints
+.vscode/
+

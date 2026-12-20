@@ -28,7 +28,7 @@ class Evaluate:
         depths: torch.Tensor,
         device: str,
         batch_size: int = 8,
-        max_depth: float = 10.0,
+        max_depth: float = 1.0,
     ) -> dict[str, float]:
         model.eval()
         ae_sum: float = 0.0
