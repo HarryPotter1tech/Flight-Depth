@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import torch
 import torch.nn as nn
 
@@ -107,3 +109,37 @@ class DepthModel(nn.Module):
                 x = x + skips[-1 - i]
 
         return x
+
+
+def pretrain_encoder() -> DepthModel:
+    model: DepthModel = DepthModel()
+    path: Path = (
+        Path(torch.hub.get_dir())
+        / "checkpoints"
+        / "mobilenetv1_100.ra4_e3600_r224_in1k.pth"
+    )
+    source: dict[str, torch.Tensor] = torch.load(
+        path, map_location="cpu", weights_only=True
+    )
+    weights: dict[str, torch.Tensor] = dict(
+        zip(
+            model.encoder_work.state_dict().keys(),
+            (
+                value
+                for key, value in source.items()
+                if not key.startswith("classifier.")
+            ),
+        )
+    )
+    model.encoder_work.load_state_dict(weights)
+
+    mean: torch.Tensor = torch.tensor([0.5, 0.5, 0.5]).view(3, 1, 1)
+    std: torch.Tensor = torch.tensor([0.5, 0.5, 0.5]).view(3, 1, 1)
+    conv: nn.Conv2d = model.encoder_work[0][0]
+    bn: nn.BatchNorm2d = model.encoder_work[0][1]
+    with torch.no_grad():
+        weight: torch.Tensor = conv.weight / std
+        shift: torch.Tensor = (weight * mean).sum(dim=(1, 2, 3))
+        conv.weight.copy_(weight)
+        bn.running_mean.add_(shift)
+    return model
